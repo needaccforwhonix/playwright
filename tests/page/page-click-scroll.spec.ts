@@ -159,8 +159,9 @@ it('CL-104 should not scroll on hover when scroll is "none"', async ({ page }) =
 
 it('CL-105 should scroll instantly on retry when scroll-behavior is smooth', async ({ page }) => {
   it.info().annotations.push({ type: 'issue', description: 'https://github.com/microsoft/playwright/issues/42625' });
+  it.info().annotations.push({ type: 'issue', description: 'https://github.com/microsoft/playwright/issues/44435' });
   // The fixed header covers everything but the bottom strip of the viewport.
-  // The first attempt centers the button under the header, so the click is
+  // The first attempt centers the target under the header, so the click is
   // retried with a different scroll alignment using the native scrollIntoView().
   await page.setContent(`
     <style>
@@ -168,18 +169,19 @@ it('CL-105 should scroll instantly on retry when scroll-behavior is smooth', asy
       body { margin: 0; }
       .spacer { height: 2000px; }
       #header { position: fixed; top: 0; left: 0; right: 0; bottom: 50px; background: rgba(0, 0, 0, 0.1); }
-      button { height: 30px; }
+      p { line-height: 27px; }
+      i { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     </style>
     <div id="header"></div>
     <div class="spacer"></div>
-    <button onclick="window.clicked = true">Target</button>
+    <p><span onclick="window.clicked = true"><b>Target</b><i>hidden label</i></span></p>
     <div class="spacer"></div>
     <script>
       window.scrolls = [];
       addEventListener('scroll', () => window.scrolls.push(window.scrollY));
     </script>
   `);
-  await page.click('button');
+  await page.locator('p > span').click();
   expect(await page.evaluate('window.clicked')).toBe(true);
   // Every scroll performed by Playwright should be a single instant jump,
   // and never a smooth animation that fires a scroll event per frame.

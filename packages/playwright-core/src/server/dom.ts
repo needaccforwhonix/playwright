@@ -253,7 +253,7 @@ export class ElementHandle<T extends Node = Node> extends js.JSHandle<T> {
     await this._waitAndScrollIntoViewIfNeeded(progress, false /* waitForVisible */, true /* frameVisible */);
   }
 
-  private async _clickablePoint(progress: Progress): Promise<{ point: types.Point, box: types.Rect } | 'error:notvisible' | 'error:notinviewport' | 'error:notconnected'> {
+  private async _clickablePoint(progress: Progress, quadIndex: number): Promise<{ point: types.Point, box: types.Rect } | 'error:notvisible' | 'error:notinviewport' | 'error:notconnected'> {
     const intersectQuadWithViewport = (quad: types.Quad): types.Quad => {
       return quad.map(point => ({
         x: Math.min(Math.max(point.x, 0), metrics.width),
@@ -286,7 +286,7 @@ export class ElementHandle<T extends Node = Node> extends js.JSHandle<T> {
     const filtered = quads.map(quad => intersectQuadWithViewport(quad)).filter(quad => computeQuadArea(quad) > 0.99);
     if (!filtered.length)
       return 'error:notinviewport';
-    const quad = filtered[0];
+    const quad = filtered[quadIndex % filtered.length];
     const box = quadToRect(quad);
     if (this._page.browserContext._browser.options.name === 'firefox') {
       // Firefox internally uses integer coordinates, so 8.x is converted to 8 or 9 when clicking.
@@ -296,13 +296,14 @@ export class ElementHandle<T extends Node = Node> extends js.JSHandle<T> {
       // So, clicking at (8.x;8.y) will sometimes click at (9;9) and miss the target.
       //
       // Therefore, we try to find an integer point within a quad to make sure we click inside the element.
-      for (const q of filtered) {
+      for (let i = 0; i < filtered.length; ++i) {
+        const q = filtered[(quadIndex + i) % filtered.length];
         const integerPoint = findIntegerPointInsideQuad(q);
         if (integerPoint)
           return { point: integerPoint, box };
       }
     }
-    // Return the middle point of the first quad.
+    // Return the middle point of the selected quad.
     return { point: quadMiddlePoint(quad), box };
   }
 
@@ -393,7 +394,9 @@ export class ElementHandle<T extends Node = Node> extends js.JSHandle<T> {
         { block: 'start', inline: 'start' },
       ];
       const forceScrollOptions = scrollOptions[retry % scrollOptions.length];
-      return await this._performPointerAction(progress, action, forceScrollOptions, options, frameVisible);
+      // Try every scroll alignment before moving on to the next quad.
+      const quadIndex = Math.floor(retry / scrollOptions.length);
+      return await this._performPointerAction(progress, action, forceScrollOptions, quadIndex, options, frameVisible);
     }, { trial: options.trial, force: options.force, skipActionPreChecks: action.skipActionPreChecks });
   }
 
@@ -401,6 +404,7 @@ export class ElementHandle<T extends Node = Node> extends js.JSHandle<T> {
     progress: Progress,
     action: PointerAction,
     forceScrollOptions: ScrollIntoViewOptions | undefined,
+    quadIndex: number,
     options: types.PointerActionOptions & types.PointerActionWaitOptions,
     frameVisible: boolean,
   ): Promise<PerformActionResult> {
@@ -449,7 +453,7 @@ export class ElementHandle<T extends Node = Node> extends js.JSHandle<T> {
       return scrolled;
     progress.log('  done scrolling');
 
-    const maybeResult = position ? await this._offsetPoint(progress, position) : await this._clickablePoint(progress);
+    const maybeResult = position ? await this._offsetPoint(progress, position) : await this._clickablePoint(progress, quadIndex);
     if (typeof maybeResult === 'string')
       return maybeResult;
     const point = roundPoint(maybeResult.point);

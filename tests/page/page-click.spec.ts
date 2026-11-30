@@ -137,7 +137,7 @@ it('CL-014 should click the button after a cross origin navigation ', async ({ p
   expect(await page.evaluate('result')).toBe('Clicked');
 });
 
-it('CL-015 should click when one of inline box children is outside of viewport', async ({ page }) => {
+it('CL-015 should click when one of inline box children is outside of viewport', { annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/44435' } }, async ({ page }) => {
   await page.setContent(`
     <style>
     i {
@@ -145,9 +145,18 @@ it('CL-015 should click when one of inline box children is outside of viewport',
       top: -1000px;
     }
     </style>
-    <span onclick='window.CLICKED = 42;'><i>woof</i><b>doggo</b></span>
+    <p style="line-height: 27px">
+      Before <span onclick='window.CLICKED = 42;'><i>woof</i><b>doggo</b></span> after
+    </p>
   `);
   await page.click('span');
+  expect(await page.evaluate('CLICKED')).toBe(42);
+
+  await page.locator('i').evaluate(element => {
+    element.style.cssText = 'position: absolute; top: auto; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)';
+    window['CLICKED'] = 0;
+  });
+  await page.locator('p > span').click();
   expect(await page.evaluate('CLICKED')).toBe(42);
 });
 
