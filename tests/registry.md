@@ -5045,6 +5045,7 @@ subsystem, add a row to the Subsystems table. Then update this file:
 | `ST-030` | `page/page-localstorage.spec.ts` | localStorage and sessionStorage are independent |
 | `ST-031` | `page/page-localstorage.spec.ts` | storage methods are scoped to the current origin |
 | `ST-032` | `page/page-cache-storage.spec.ts` | CacheStorage entry should survive page.reload() |
+| `ST-033` | `library/browsercontext-storage-state.spec.ts` | should not access IndexedDB when initializing local storage |
 
 ### TA — Tap
 

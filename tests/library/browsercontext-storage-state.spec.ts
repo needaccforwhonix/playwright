@@ -20,6 +20,7 @@ import { browserTest as it, expect } from '../config/browserTest';
 import fs from 'fs';
 
 import type { BrowserContext } from 'playwright-core';
+import type { server as coreServer } from '../../packages/playwright-core/lib/coreBundle';
 
 it('ST-001 should capture local storage', async ({ contextFactory }) => {
   const context = await contextFactory();
@@ -840,4 +841,31 @@ it('ST-022 setStorageState should handle missing file', async ({ contextFactory 
   const file = testInfo.outputPath('does-not-exist.json');
   const error = await context.setStorageState(file).catch(e => e);
   expect(error.message).toContain(`Error reading storage state from ${file}`);
+});
+
+it('ST-033 should not access IndexedDB when initializing local storage', { annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/44419' } }, async ({ browser, contextFactory, server, toImpl }) => {
+  const options = {
+    storageState: {
+      cookies: [],
+      origins: [{ origin: server.PREFIX, localStorage: [{ name: 'name', value: 'value' }] }],
+    },
+    __testHookBeforeSetStorageState: () => {
+      const context: coreServer.BrowserContext = toImpl(browser).contexts()[0];
+      const newPage = context.newPage.bind(context);
+      context.newPage = async (...args) => {
+        context.newPage = newPage;
+        const page = await newPage(...args);
+        const frame = page.mainFrame();
+        const evaluateExpression = frame.evaluateExpression.bind(frame);
+        frame.evaluateExpression = (progress, expression, options) => evaluateExpression(progress, `(${() => {
+          indexedDB.databases = () => { throw new Error('Unexpected IndexedDB access'); };
+        }})();\n${expression}`, options);
+        return page;
+      };
+    },
+  };
+  const context = await contextFactory(options);
+  const page = await context.newPage();
+  await page.goto(server.EMPTY_PAGE);
+  expect(await page.evaluate(() => localStorage.getItem('name'))).toBe('value');
 });
