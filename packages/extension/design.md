@@ -36,14 +36,16 @@ stateDiagram-v2
 | Transition | Causes | Message to the client |
 | --- | --- | --- |
 | claim | Pick on the connect page. Drag into the group of the client. `chrome.tabs.create` from the client. Popup from an owned tab. Transfer from another client. | `chrome.tabs.onCreated`. For a tab with a URL that cannot be debugged (`chrome:`, `edge:`, `devtools:`), the message waits until the tab navigates. For `chrome.tabs.create`, the response is the announcement. |
-| attach | The client sends `chrome.debugger.attach` for a tab that it owns | The response to the command |
-| detach | Chrome detached the debugger: the user closed the debug bar, or a frame loaded that extensions cannot debug | `chrome.debugger.onDetach` with the reason from Chrome |
+| attach | The client sends `chrome.debugger.attach` for a tab that it owns. If the extension has the debugger already, the command changes nothing. | The response to the command |
+| detach | Chrome detached the debugger: the user closed the debug bar, or a frame loaded that extensions cannot debug. Or Chrome refuses the commands of the tab. | `chrome.debugger.onDetach` with the reason from Chrome, or `target_closed` for a refused tab |
 | release | Drag out of the group. Transfer to another client. The session closed. | `chrome.debugger.onDetach` with the reason `target_closed` |
 | tab closed | The user or the client closed the tab | `chrome.tabs.onRemoved` |
 
-Two details:
+Four details:
 
-- **Second announcement.** Chrome reports `target_closed` for a tab that stays open, for example when a frame goes to an unknown scheme. The client forgets the tab on each detach. Thus, 150 ms after such a detach, `OwnedTab` announces the tab again, at most one time in 3 seconds for each tab.
+- **Tab that Chrome detaches.** Chrome reports `target_closed` for a tab that stays open, for example when a frame goes to an unknown scheme. `OwnedTab` sends the detach to the client, attaches the debugger again at once, and then announces the tab as a new tab. There is no timer. If the attach fails, the tab stays lost until its next navigation, which announces it again.
+- **Tab that Chrome refuses.** For a tab with a frame of another extension, Chrome can keep the debugger attached, refuse all commands (also the detach), and send no event. After a command fails, `OwnedTab` checks for this state and sends the detach to the client. The next navigation announces the tab again, and the next attach first removes a debugger that stayed.
+- **Order.** The attach and detach calls of one tab run one at a time, in the order of their causes. Thus the client gets the detach before the new announcement.
 - **Closed tab in a group.** When a grouped tab closes, Chrome first reports that the tab left its group. The client then gets a release, not `chrome.tabs.onRemoved`. The client drops the tab in both cases.
 
 ## Classes
@@ -103,8 +105,8 @@ A refused command gets an error response, for example `Tab 999 is not owned by t
 
 | Event | Meaning |
 | --- | --- |
-| `chrome.tabs.onCreated` | The session owns a new tab, or an owned tab can be attached again |
-| `chrome.debugger.onDetach` | The session lost the tab, or Chrome detached the debugger |
+| `chrome.tabs.onCreated` | The session owns a new tab, or the session has an owned tab again after a detach |
+| `chrome.debugger.onDetach` | The session lost the tab, or Chrome detached the debugger, or Chrome refuses the commands of the tab |
 | `chrome.tabs.onRemoved` | An owned tab closed |
 | `chrome.debugger.onEvent` | A CDP event from an owned tab |
 | `extension.initialized` | The first tabs were announced. Sent one time. |
@@ -249,7 +251,7 @@ The client classes are in `packages/playwright-core/src/server/chromium`. `conne
 | Class | Responsibility |
 | --- | --- |
 | `CDPRelayServer` (`crExtensionRelay.ts`) | The WebSocket server for Playwright and for the extension. Starts the browser with the connect page URL. Waits for `extension.initialized`. |
-| `BrowserModel` (`crExtensionBrowserModel.ts`) | Changes CDP from Playwright into `chrome.*` commands, and `chrome.*` events into CDP. Forgets a tab on `chrome.debugger.onDetach`, because a tab that went to another client stays open. |
+| `BrowserModel` (`crExtensionBrowserModel.ts`) | Changes CDP from Playwright into `chrome.*` commands, and `chrome.*` events into CDP. Forgets a tab on `chrome.debugger.onDetach`, because a tab that went to another client stays open. Runs the attaches of one tab one at a time, because the extension can announce a tab again at once. |
 | `ExtensionConnection` (`crExtensionBrowserModel.ts`) | Message ids and responses on the extension WebSocket |
 
 A CDP command with no session goes to the first attached tab, and the extension decides if it passes.

@@ -65,6 +65,8 @@ export class BrowserModel {
   private _knownTabIds = new Set<number>();
   // Subset of _knownTabIds we've attached the debugger to and assigned a sessionId.
   private _tabSessions = new Map<number, TabSession>();
+  // The last attach of each tab that is still in progress.
+  private _pendingAttaches = new Map<number, Promise<unknown>>();
   private _autoAttach = false;
   private _nextSessionId = 1;
 
@@ -211,10 +213,21 @@ export class BrowserModel {
     this._delegate.sendToCDPClient({ sessionId, method, params });
   }
 
-  private async _attachTab(tabId: number): Promise<TabSession> {
-    const existing = this._tabSessions.get(tabId);
-    if (existing)
-      return existing;
+  // The extension can announce a tab again while the attach of its previous announcement is in progress.
+  // The attaches of a tab run one at a time, so that the tab gets one session.
+  private _attachTab(tabId: number): Promise<TabSession> {
+    const previous = this._pendingAttaches.get(tabId) ?? Promise.resolve();
+    const attach = previous.then(() => this._tabSessions.get(tabId) ?? this._doAttachTab(tabId));
+    const settled = attach.catch(() => {});
+    this._pendingAttaches.set(tabId, settled);
+    void settled.then(() => {
+      if (this._pendingAttaches.get(tabId) === settled)
+        this._pendingAttaches.delete(tabId);
+    });
+    return attach;
+  }
+
+  private async _doAttachTab(tabId: number): Promise<TabSession> {
     await this._extension.send('chrome.debugger.attach', [{ tabId }, '1.3']);
     const result = await this._extension.send('chrome.debugger.sendCommand', [{ tabId }, 'Target.getTargetInfo']);
     const targetInfo = result?.targetInfo;
